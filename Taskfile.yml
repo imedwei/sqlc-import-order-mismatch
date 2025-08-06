@@ -1,0 +1,101 @@
+version: '3'
+
+tasks:
+  clean:
+    desc: Clean generated files
+    cmds:
+      - rm -rf sqlc/
+
+  generate:
+    desc: Generate sqlc code
+    cmds:
+      - sqlc generate
+
+  format:
+    desc: Format generated code with goimports
+    cmds:
+      - goimports -w sqlc/*.go
+
+  show-imports:
+    desc: Show current import order in models.go
+    cmds:
+      - 'echo "=== Current import order in models.go ==="'
+      - head -20 sqlc/models.go | grep -A 10 "import ("
+
+  demo:
+    desc: Demonstrate the sqlc + goimports import order issue
+    deps: [clean]
+    cmds:
+      - 'echo "Step 1: Generate initial sqlc code"'
+      - task: generate
+      - 'echo "Step 2: Show sqlc import order"'
+      - task: show-imports
+      - 'echo ""'
+      - 'echo "Step 3: Run goimports (simulating pre-commit hook)"'
+      - task: format
+      - 'echo "Step 4: Show goimports reordered imports"'
+      - task: show-imports
+      - 'echo ""'
+      - 'echo "Step 5: Generate sqlc code again"'
+      - task: generate
+      - 'echo "Step 6: Show sqlc restored its preferred order"'
+      - task: show-imports
+      - 'echo ""'
+      - 'echo "Result: sqlc and goimports have different import ordering preferences!"'
+      - 'echo "This creates persistent diffs in version control."'
+
+  reproduce-issue:
+    desc: Reproduce the issue with git tracking
+    deps: [clean]
+    cmds:
+      - 'echo "Initializing git repo to track changes..."'
+      - git init . || true
+      - git add . || true
+      - 'echo ""'
+      - 'echo "Step 1: Generate and commit initial sqlc code"'
+      - task: generate
+      - git add sqlc/ || true
+      - git commit -m "Initial sqlc generate" || true
+      - 'echo ""'
+      - 'echo "Step 2: Apply goimports formatting (simulating pre-commit hook)"'
+      - task: format
+      - 'echo "Step 3: Show diff after goimports"'
+      - git diff sqlc/models.go | head -20 || true
+      - 'echo ""'
+      - 'echo "Step 4: Commit goimports changes"'
+      - git add sqlc/ || true
+      - git commit -m "Apply goimports formatting" || true
+      - 'echo ""'
+      - 'echo "Step 5: Run sqlc generate again"'
+      - task: generate
+      - 'echo "Step 6: Show the problematic diff"'
+      - git diff sqlc/models.go || 'echo "No diff - issue may not reproduce in this environment"'
+      - 'echo ""'
+      - 'echo "This demonstrates how sqlc + goimports create persistent diffs!"'
+
+  verify-problem:
+    desc: Quick verification that the problem exists
+    cmds:
+      - 'echo "Verifying the import order difference..."'
+      - 'echo "Generating initial code..."'
+      - task: clean
+      - task: generate
+      - cp sqlc/models.go models_sqlc.go
+      - 'echo "Applying goimports..."'
+      - task: format
+      - cp sqlc/models.go models_goimports.go
+      - 'echo "Generating again..."'
+      - task: generate
+      - cp sqlc/models.go models_sqlc_again.go
+      - 'echo ""'
+      - 'echo "Comparing import sections:"'
+      - 'echo "=== sqlc original ==="'
+      - head -20 models_sqlc.go | grep -A 10 "import (" || 'echo "No imports"'
+      - 'echo "=== after goimports ==="'
+      - head -20 models_goimports.go | grep -A 10 "import (" || 'echo "No imports"'
+      - 'echo "=== sqlc regenerated ==="'
+      - head -20 models_sqlc_again.go | grep -A 10 "import (" || 'echo "No imports"'
+      - 'echo ""'
+      - if diff -q models_sqlc.go models_sqlc_again.go >/dev/null; then echo "sqlc is consistent with itself"; else echo "sqlc is inconsistent"; fi
+      - if diff -q models_goimports.go models_sqlc_again.go >/dev/null; then echo "No issue found"; else echo "Issue confirmed - goimports vs sqlc differ"; fi
+      - rm -f models_*.go
